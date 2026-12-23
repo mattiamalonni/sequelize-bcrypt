@@ -1,263 +1,143 @@
 # sequelize-bcrypt
 
-Automatic bcrypt hashing and password comparison for Sequelize 6 models.
+[![npm](https://img.shields.io/npm/v/sequelize-bcrypt)](https://www.npmjs.com/package/sequelize-bcrypt)
+[![CI](https://github.com/mattiamalonni/sequelize-bcrypt/actions/workflows/ci.yml/badge.svg)](https://github.com/mattiamalonni/sequelize-bcrypt/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/npm/l/sequelize-bcrypt)](LICENSE)
 
-## Requirements
+Hashes the passwords of your [Sequelize](https://sequelize.org) models with bcrypt, whichever way you save them, and compares them.
 
-- Node.js 24 or newer
-- Sequelize 6
-- `bcryptjs` 3
+```ts
+import { DataTypes, Sequelize } from 'sequelize';
+import { useBcrypt } from 'sequelize-bcrypt';
+
+const sequelize = new Sequelize('sqlite::memory:');
+
+const User = useBcrypt(
+  sequelize.define('User', {
+    email: DataTypes.STRING,
+    password: DataTypes.STRING,
+  }),
+);
+
+const user = await User.create({ email: 'ada@example.com', password: 'correct horse' });
+
+await user.authenticateAsync('correct horse'); // true
+await user.authenticateAsync('wrong'); // false
+```
 
 ## Installation
 
-```bash
-npm install sequelize-bcrypt bcryptjs sequelize
+```sh
+npm install sequelize-bcrypt
 ```
 
-`sequelize` is a peer dependency because the application must use the same Sequelize instance and version as the model. `bcryptjs` is installed as a runtime dependency.
+It needs Sequelize 6 and Node.js 18 or later. It works with both `import` and `require`.
 
-## Usage
+## What is hashed
+
+| Method                                      | Hashed                       |
+| ------------------------------------------- | ---------------------------- |
+| `create`, `save`, `update`, `findOrCreate`  | ✅                           |
+| `bulkCreate`, also with `updateOnDuplicate` | ✅                           |
+| `Model.update`                              | ✅                           |
+| `upsert`                                    | ✅                           |
+| `upsert` with `validate: false`             | It throws, and saves nothing |
+| Anything with `hooks: false`, and raw SQL   | ❌ Saved as it is            |
+
+- `null` and `undefined` stay as they are.
+- A password is hashed once, even if the database refuses it and you save the instance again.
+- Validators such as `len` check the password, and never the hash.
+
+Do you already have a hash, for example in a seed? Save it with `hooks: false`, or it will be hashed again:
 
 ```ts
-import { DataTypes, Sequelize } from "sequelize";
-import useBcrypt from "sequelize-bcrypt";
-
-const sequelize = new Sequelize("sqlite::memory:");
-const User = sequelize.define("User", {
-  email: { type: DataTypes.STRING, allowNull: false },
-  password: { type: DataTypes.STRING, allowNull: false },
-});
-
-useBcrypt(User);
-
-const user = await User.create({
-  email: "user@example.com",
-  password: "correct horse battery staple",
-});
-
-user.authenticate("correct horse battery staple"); // true
-user.authenticate("wrong password"); // false
+await User.bulkCreate([{ email, password: hash }], { hooks: false });
 ```
 
-### CommonJS
-
-```js
-const { DataTypes, Sequelize } = require("sequelize");
-const { useBcrypt } = require("sequelize-bcrypt");
-
-const sequelize = new Sequelize("sqlite::memory:");
-const User = sequelize.define("User", {
-  password: { type: DataTypes.STRING, allowNull: false },
-});
-
-useBcrypt(User);
-```
-
-## Configuration
+## Options
 
 ```ts
-useBcrypt(User, {
-  field: "password",
-  rounds: 12,
-  compare: "authenticate",
-});
+useBcrypt(User, { field: 'pin', compare: 'checkPin', rounds: 13 });
+
+await user.checkPinAsync('1234');
 ```
 
-- `field`: model attribute to hash. Defaults to `password`.
-- `rounds`: bcrypt cost factor from 4 to 31. Defaults to `12`.
-- `compare`: instance method name. Defaults to `authenticate`.
+| Option     | Default          | Description                                                                     |
+| ---------- | ---------------- | ------------------------------------------------------------------------------- |
+| `field`    | `'password'`     | The attribute to hash. Call `useBcrypt` again for each other attribute.         |
+| `compare`  | `'authenticate'` | The name of the comparison method. The asynchronous one has the `Async` suffix. |
+| `rounds`   | `12`             | The cost, from 4 to 31. Each one more doubles the time.                         |
+| `rehash`   | `false`          | Updates the hashes with a lower cost. [See below](#increasing-the-cost).        |
+| `truncate` | `false`          | Accepts passwords longer than 72 bytes. [See below](#long-passwords).           |
+| `bcrypt`   | `bcryptjs`       | The functions to use. [See below](#native-bcrypt).                              |
 
-Multiple fields are supported. Calling `useBcrypt` repeatedly for the same model and field is idempotent; registering the same field with a different cost factor throws an error.
+## Comparing
+
+Prefer `authenticateAsync` in a server. `authenticate` returns the result directly, but nothing else can run until it ends, which takes about a quarter of a second with 12 rounds.
+
+Both return `false` if the password was not loaded, for example because a scope excludes it.
+
+## Increasing the cost
+
+Computers get faster, so a good cost today is a low one in a few years. With `rehash`, `authenticateAsync` saves a new hash when the password is right and its hash has a cost lower than `rounds`. Users do not notice, and `updatedAt` does not change.
 
 ```ts
-useBcrypt(User, {
-  field: "recoveryPassword",
-  compare: "authenticateRecoveryPassword",
-  rounds: 12,
-});
+useBcrypt(User, { rounds: 14, rehash: true });
+
+await user.authenticateAsync(password); // pass { transaction } to use one
 ```
 
-## How It Works
+## Long passwords
 
-`useBcrypt` validates the configured field and adds a Sequelize `beforeSave` hook. The hook:
+bcrypt reads only the first 72 bytes, so two longer passwords that start in the same way are the same one. For this reason they are rejected with a `ValidationError`. With `truncate: true` they are accepted, and the rest is ignored.
 
-1. Runs for both new records and updates.
-2. Hashes only when the configured field has changed.
-3. Leaves `null` and `undefined` values untouched.
-4. Rejects non-string values before persistence.
-5. Stores the hash only after bcrypt completes successfully.
+## Native bcrypt
 
-The comparison method reads the current field value and calls `bcrypt.compareSync`. It returns `false` when the record has no valid hash or the plain value is not a string.
-
-The plugin does not validate password strength, enforce a required field, or choose a password policy. Use Sequelize validators or application-level validation for those concerns.
-
-## Error Handling
-
-Invalid configuration throws synchronously:
-
-- `TypeError` for a missing model, empty names, or an undefined model field.
-- `RangeError` when `rounds` is not an integer between 4 and 31.
-- `Error` when a comparison method already exists or a field is registered with a different cost factor.
-
-Hashing failures are reported as `BcryptError`. The original bcrypt error is available through its `cause` property.
+[`bcryptjs`](https://github.com/dcodeIO/bcrypt.js) is written in JavaScript and works everywhere. [`bcrypt`](https://github.com/kelektiv/node.bcrypt.js) is faster and does not use the main thread. Their hashes are compatible, so you can change at any time:
 
 ```ts
-import useBcrypt, { BcryptError } from "sequelize-bcrypt";
+import bcrypt from 'bcrypt';
 
-try {
-  useBcrypt(User, { rounds: 12 });
-  await User.create({ password: "secret" });
-} catch (error) {
-  if (error instanceof BcryptError) {
-    console.error("Password hashing failed", error.cause);
-  }
-}
+useBcrypt(User, { bcrypt });
 ```
 
-## API
+## TypeScript
+
+`useBcrypt` returns the same model, with the types of the new methods. Classes can declare them:
 
 ```ts
-interface BcryptOptions {
-  field?: string;
-  rounds?: number;
-  compare?: string;
+import type { BcryptCompareAsyncMethod, BcryptCompareMethod } from 'sequelize-bcrypt';
+
+class User extends Model<InferAttributes<User>, InferCreationAttributes<User>> {
+  declare password: string;
+  declare authenticate: BcryptCompareMethod;
+  declare authenticateAsync: BcryptCompareAsyncMethod;
 }
 
-type BcryptCompareMethod = (plainValue: string) => boolean;
-
-type BcryptModelStatic<T extends Model = Model> = ModelStatic<T> & {
-  prototype: T & Record<string, BcryptCompareMethod>;
-};
-
-class BcryptError extends Error {}
-
-function useBcrypt(model: ModelStatic<Model>, options?: BcryptOptions): void;
+User.init({ password: DataTypes.STRING }, { sequelize });
+useBcrypt(User);
 ```
 
-## Migration Notes
+## Errors
 
-Existing users can keep calling `useBcrypt(Model, options)` with the same options. The current implementation registers one idempotent `beforeSave` hook instead of separate create/save hooks, preventing double hashing during creation. It also compares against the current hash after a password update.
+- `ValidationError`, from Sequelize: the password is longer than 72 bytes.
+- `BcryptError`: bcrypt failed, and `cause` is its error, or the password cannot be hashed in an `upsert` with `validate: false`.
+- `TypeError`, `RangeError` and `Error`: the options are wrong, or the password is not a string.
 
-When upgrading, check that:
+## Upgrading
 
-- the configured field exists on the model;
-- the comparison method name is not already defined;
-- password fields contain strings before saving;
-- tests do not rely on comparing against a previous password hash.
+See the [changelog](CHANGELOG.md). Version 3 fixes passwords saved without a hash: [check your database](CHANGELOG.md#passwords-saved-without-a-hash) if you use `bulkCreate`, `Model.update` or `upsert`.
 
 ## Development
 
-```bash
+```sh
 npm install
-npm run check
-npm run test:coverage
+npm run check # formatting, lint, types and tests
 npm run build
 ```
 
-The package publishes ESM, CommonJS, source maps, and TypeScript declarations from `dist/`. `prepublishOnly` runs checks, coverage, and build.
+Publishing a GitHub release whose tag is the version in `package.json` publishes the package to npm.
 
 ## License
 
-MIT © [Mattia Malonni](https://github.com/mattiamalonni)
-
-Automatic bcrypt hashing and password comparison for Sequelize 6 models.
-
-## Requirements
-
-- Node.js 24 or newer
-- Sequelize 6
-- `bcryptjs` 3
-
-## Installation
-
-```bash
-npm install sequelize-bcrypt bcryptjs sequelize
-```
-
-## Usage
-
-```ts
-import { DataTypes, Sequelize } from "sequelize";
-import useBcrypt from "sequelize-bcrypt";
-
-const sequelize = new Sequelize("sqlite::memory:");
-const User = sequelize.define("User", {
-  email: { type: DataTypes.STRING, allowNull: false },
-  password: { type: DataTypes.STRING, allowNull: false },
-});
-
-useBcrypt(User);
-
-const user = await User.create({
-  email: "user@example.com",
-  password: "correct horse battery staple",
-});
-
-user.authenticate("correct horse battery staple"); // true
-user.authenticate("wrong password"); // false
-```
-
-`useBcrypt` registers one `beforeSave` hook. A password is hashed only when its field changes, so creation and updates are both covered without double hashing. Comparisons always use the current field value.
-
-## Configuration
-
-```ts
-useBcrypt(User, {
-  field: "password",
-  rounds: 12,
-  compare: "authenticate",
-});
-```
-
-- `field`: model attribute to hash. Defaults to `password`.
-- `rounds`: bcrypt cost factor from 4 to 31. Defaults to `12`.
-- `compare`: instance method name. Defaults to `authenticate`.
-
-Multiple fields are supported. Calling `useBcrypt` repeatedly for the same model and field is idempotent; registering the same field with a different cost factor throws an error.
-
-```ts
-useBcrypt(User, {
-  field: "recoveryPassword",
-  compare: "authenticateRecoveryPassword",
-  rounds: 12,
-});
-```
-
-Nullish values are left untouched. Non-string values fail before persistence. Password strength and required-field validation should be enforced by the application or another Sequelize validation layer.
-
-## API
-
-```ts
-interface BcryptOptions {
-  field?: string;
-  rounds?: number;
-  compare?: string;
-}
-
-type BcryptCompareMethod = (plainValue: string) => boolean;
-
-type BcryptModelStatic<T extends Model = Model> = ModelStatic<T> & {
-  prototype: T & Record<string, BcryptCompareMethod>;
-};
-
-class BcryptError extends Error {}
-
-function useBcrypt(model: ModelStatic<Model>, options?: BcryptOptions): void;
-```
-
-Hash failures are reported as `BcryptError` with the original error available as `cause`.
-
-## Development
-
-```bash
-npm install
-npm run check
-npm run test:coverage
-npm run build
-```
-
-The package publishes ESM, CommonJS, source maps, and TypeScript declarations from `dist/`. `prepublishOnly` runs checks, coverage, and build.
-
-## License
-
-MIT © [Mattia Malonni](https://github.com/mattiamalonni)
+[MIT](LICENSE)

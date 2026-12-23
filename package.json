@@ -1,69 +1,86 @@
 {
   "name": "sequelize-bcrypt",
-  "version": "2.0.0",
-  "description": "Sequelize helper plugin to hash/compare fields",
-  "type": "module",
-  "engines": {
-    "node": ">=24"
-  },
-  "sideEffects": false,
-  "main": "./dist/index.cjs",
-  "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
-    }
-  },
-  "files": [
-    "dist"
-  ],
-  "license": "MIT",
+  "version": "3.0.0",
+  "description": "Hash the passwords of Sequelize models with bcrypt, in every way of saving them, and compare them",
   "keywords": [
     "sequelize",
     "sequelize-plugin",
     "sequelize-extension",
     "bcrypt",
+    "bcryptjs",
+    "password",
+    "hash",
+    "authentication",
     "typescript"
   ],
+  "homepage": "https://github.com/mattiamalonni/sequelize-bcrypt#readme",
+  "bugs": "https://github.com/mattiamalonni/sequelize-bcrypt/issues",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mattiamalonni/sequelize-bcrypt.git"
+    "url": "git+https://github.com/mattiamalonni/sequelize-bcrypt.git"
   },
+  "license": "MIT",
   "author": "Mattia Malonni",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
   "scripts": {
-    "build": "tsup src/index.ts --format esm,cjs --out-dir dist --clean --sourcemap && tsc -p tsconfig.build.json",
-    "check": "tsc --noEmit && npm run lint && npm run format:check",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "typecheck": "tsc",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run check && npm run test:coverage && npm run build"
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm test",
+    "check:package": "publint --strict && attw --pack .",
+    "prepublishOnly": "npm run check && npm run build && npm run check:package"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3"
   },
   "peerDependencies": {
-    "sequelize": "^6"
+    "sequelize": "^6.0.0"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "@types/node": "^26.6.4",
-    "@vitest/coverage-v8": "^5.0.3",
-    "eslint": "^10.12.0",
-    "eslint-config-prettier": "^10.1.8",
-    "globals": "^17.13.0",
-    "prettier": "^3.9.9",
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@types/bcrypt": "^6.0.0",
+    "@types/node": "^22.20.7",
+    "bcrypt": "^6.0.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "publint": "^0.3.25",
     "sequelize": "^6.37.8",
     "sqlite3": "^6.0.1",
-    "tsup": "^8.5.1",
-    "typescript": "^6.0.3",
-    "typescript-eslint": "^8.71.1",
-    "vitest": "^5.0.3"
+    "tsdown": "^0.23.11",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "allowScripts": {
+    "sqlite3": true
   }
 }
