@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import bcrypt from 'bcrypt';
 import bcryptjs, { compare, hash } from 'bcryptjs';
 import {
@@ -340,6 +342,45 @@ describe('rehash', () => {
     await user.authenticateAsync('first', { transaction });
     await transaction.rollback();
     expect(await readHashes()).toEqual([old]);
+  });
+
+  it('follows the automatic transaction and ignores the scopes', async () => {
+    const store = new AsyncLocalStorage<Map<string, unknown>>();
+    // What Sequelize needs from the package `cls-hooked`
+    const namespace = {
+      bind: (callback: unknown) => callback,
+      run: (callback: (context: unknown) => unknown) => store.run(new Map(), () => callback({})),
+      get: (key: string) => store.getStore()?.get(key),
+      set: (key: string, value: unknown) => store.getStore()?.set(key, value),
+    };
+    const Scoped = class extends Sequelize {};
+    Object.defineProperty(Scoped, '_cls', { value: namespace });
+    const database = new Scoped({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    const User = useBcrypt(
+      database.define(
+        'User',
+        { password: DataTypes.STRING },
+        { defaultScope: { where: { id: 0 } } },
+      ),
+      { rounds: 5, rehash: true },
+    );
+    await database.sync();
+    const old = await hash('first', 4);
+    await User.bulkCreate([{ password: old }], { hooks: false });
+    const find = async () => (await User.unscoped().findOne())!;
+
+    const rollback = new Error('rollback');
+    await expect(
+      database.transaction(async () => {
+        expect(await ((await find()) as InstanceType<typeof User>).authenticateAsync('first')).toBe(
+          true,
+        );
+        expect(cost((await find()).get('password'))).toBe('05');
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect((await find()).get('password')).toBe(old);
+    await database.close();
   });
 
   it('is off by default', async () => {

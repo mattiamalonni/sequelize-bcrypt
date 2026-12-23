@@ -174,13 +174,14 @@ function addCompareMethods(model: ModelStatic<Model>, config: Config): void {
     instance: Model,
     plainValue: string,
     hash: string,
-    { transaction = null }: CompareOptions = {},
+    options: CompareOptions,
   ): Promise<void> => {
     const isSaved = !instance.isNewRecord && !instance.changed(field as never);
     if (!isSaved || !(getRounds(hash) < config.rounds)) return;
 
     const newHash = await runHash(plainValue, config);
-    const [count] = await (instance.constructor as ModelStatic<Model>).update(
+    const unscoped = (instance.constructor as ModelStatic<Model>).unscoped();
+    const [count] = await unscoped.update(
       { [field]: newHash },
       {
         // Only if nobody has changed the password in the meantime
@@ -188,7 +189,8 @@ function addCompareMethods(model: ModelStatic<Model>, config: Config): void {
         hooks: false,
         validate: false,
         silent: true,
-        transaction,
+        // Without the property, Sequelize uses the current transaction if it has a namespace
+        ...('transaction' in options ? { transaction: options.transaction ?? null } : {}),
       },
     );
     if (count > 0) instance.set(field, newHash, { raw: true });
@@ -202,7 +204,7 @@ function addCompareMethods(model: ModelStatic<Model>, config: Config): void {
   const compareAsyncMethod: BcryptCompareAsyncMethod = async function compareAsyncMethod(
     this: Model,
     plainValue,
-    options,
+    options = {},
   ) {
     const hash = readHash(this, plainValue);
     if (hash === undefined || !(await bcrypt.compare(plainValue, hash))) return false;
