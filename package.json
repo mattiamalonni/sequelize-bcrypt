@@ -82,5 +82,9 @@
   },
   "allowScripts": {
     "sqlite3": true
+  },
+  "overrides": {
+    "tar": "^8.2.1",
+    "uuid": "^11.1.1"
   }
 }
